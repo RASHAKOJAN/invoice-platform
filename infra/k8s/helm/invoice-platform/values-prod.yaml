@@ -1,0 +1,40 @@
+# For EKS. Fill in the values marked CHANGE_ME after `terraform apply`
+# (infra/terraform) prints the RDS endpoints, MSK bootstrap brokers, and ECR
+# repository URL. In a real deployment these get injected by CI (GitHub
+# Actions), not hand-edited — see .github/workflows/cd.yml.
+
+image:
+  registry: "CHANGE_ME.dkr.ecr.eu-central-1.amazonaws.com"
+  tag: "CHANGE_ME"          # set to the git SHA or release tag by CI
+  pullPolicy: IfNotPresent
+
+ingress:
+  enabled: true
+  className: "alb"
+  host: "invoices.yourdomain.com"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/certificate-arn: "CHANGE_ME"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+
+externalConfig:
+  # MSK bootstrap brokers (TLS), from `terraform output msk_bootstrap_brokers`
+  kafkaBootstrapServers: "CHANGE_ME"
+
+services:
+  invoice-service:
+    dbHost: "CHANGE_ME.rds.amazonaws.com"     # terraform output rds_invoices_endpoint
+    replicas: 3
+  payment-service:
+    dbHost: "CHANGE_ME.rds.amazonaws.com"     # terraform output rds_payments_endpoint
+    replicas: 3
+  notification-service:
+    dbHost: "CHANGE_ME.rds.amazonaws.com"     # terraform output rds_notifications_endpoint
+    replicas: 2
+  api-gateway:
+    replicas: 3
+    env:
+      CORS_ALLOWED_ORIGINS: "https://invoices.yourdomain.com"
+  frontend:
+    replicas: 3

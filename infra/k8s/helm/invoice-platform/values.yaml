@@ -1,0 +1,123 @@
+# Default values — meant to be overridden by values-dev.yaml or values-prod.yaml.
+# `helm upgrade --install invoice-platform . -f values.yaml -f values-prod.yaml`
+
+namespace: invoice-platform
+
+image:
+  registry: ""            # e.g. 123456789012.dkr.ecr.eu-central-1.amazonaws.com
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# External infrastructure endpoints. In dev these point at in-cluster/dev
+# instances; in prod these point at RDS/MSK created by Terraform
+# (infra/terraform) — see values-prod.yaml.
+externalConfig:
+  kafkaBootstrapServers: "kafka:29092"
+  postgres:
+    host: "postgres"
+    port: "5432"
+
+ingress:
+  enabled: false
+  className: "nginx"
+  host: "invoice-platform.local"
+  annotations: {}
+
+# One entry per deployable component. The generic templates in templates/
+# range over this map so every service is defined declaratively here instead
+# of copy-pasted across N deployment YAML files.
+services:
+  invoice-service:
+    image: invoice-service
+    port: 8081
+    replicas: 2
+    dbHost: postgres-invoices      # override per environment (values-dev.yaml / values-prod.yaml)
+    resources:
+      requests: { cpu: 150m, memory: 384Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+    env:
+      DB_NAME: invoices_db
+      DB_USER: invoices_user
+    envFromSecretKeys:
+      - DB_PASSWORD
+    livenessPath: /actuator/health/liveness
+    readinessPath: /actuator/health/readiness
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+  payment-service:
+    image: payment-service
+    port: 8082
+    replicas: 2
+    dbHost: postgres-payments
+    resources:
+      requests: { cpu: 150m, memory: 384Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+    env:
+      DB_NAME: payments_db
+      DB_USER: payments_user
+    envFromSecretKeys:
+      - DB_PASSWORD
+    livenessPath: /actuator/health/liveness
+    readinessPath: /actuator/health/readiness
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+  notification-service:
+    image: notification-service
+    port: 8083
+    replicas: 1
+    dbHost: postgres-notifications
+    resources:
+      requests: { cpu: 100m, memory: 384Mi }
+      limits: { cpu: 400m, memory: 512Mi }
+    env:
+      DB_NAME: notifications_db
+      DB_USER: notifications_user
+    envFromSecretKeys:
+      - DB_PASSWORD
+    livenessPath: /actuator/health/liveness
+    readinessPath: /actuator/health/readiness
+    autoscaling:
+      enabled: false
+
+  api-gateway:
+    image: api-gateway
+    port: 8080
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: 400m, memory: 384Mi }
+    env:
+      INVOICE_SERVICE_URI: "http://invoice-service:8081"
+      PAYMENT_SERVICE_URI: "http://payment-service:8082"
+      NOTIFICATION_SERVICE_URI: "http://notification-service:8083"
+      CORS_ALLOWED_ORIGINS: "*"
+    envFromSecretKeys: []
+    livenessPath: /actuator/health/liveness
+    readinessPath: /actuator/health/readiness
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      targetCPUUtilizationPercentage: 70
+
+  frontend:
+    image: frontend
+    port: 80
+    replicas: 2
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 200m, memory: 128Mi }
+    env: {}
+    envFromSecretKeys: []
+    livenessPath: /
+    readinessPath: /
+    autoscaling:
+      enabled: false

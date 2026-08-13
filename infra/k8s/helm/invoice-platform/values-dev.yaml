@@ -1,0 +1,39 @@
+# For a local cluster (kind/minikube). Assumes you've `docker build`-ed the
+# images with the same tags used here and loaded them into the cluster, e.g.:
+#   kind load docker-image invoice-service:dev payment-service:dev ...
+# Postgres/Kafka are NOT part of this chart (see infra/k8s/helm/README.md) —
+# either run them via docker-compose and expose via host-gateway, or apply
+# infra/k8s/dev-dependencies.yaml (Strimzi Kafka + plain Postgres Pods) first.
+
+image:
+  registry: ""
+  tag: dev
+  pullPolicy: IfNotPresent
+
+ingress:
+  enabled: true
+  className: "nginx"
+  host: "invoice-platform.local"
+
+externalConfig:
+  kafkaBootstrapServers: "kafka.invoice-platform.svc.cluster.local:29092"
+
+services:
+  invoice-service:
+    replicas: 1
+    autoscaling:
+      enabled: false
+  payment-service:
+    replicas: 1
+    autoscaling:
+      enabled: false
+  notification-service:
+    replicas: 1
+  api-gateway:
+    replicas: 1
+    autoscaling:
+      enabled: false
+    env:
+      CORS_ALLOWED_ORIGINS: "http://invoice-platform.local"
+  frontend:
+    replicas: 1

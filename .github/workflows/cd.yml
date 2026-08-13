@@ -1,0 +1,91 @@
+name: CD
+
+# Deliberately does not run automatically. This project is a portfolio/demo —
+# leaving a real AWS deployment running (and auto-redeploying on every push)
+# costs money for no benefit. Trigger it by hand when you actually want a
+# live demo, after `terraform apply` (infra/terraform) has created the
+# cluster, ECR repos, RDS instances, and MSK cluster.
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag to build and deploy (defaults to the commit SHA)"
+        required: false
+
+permissions:
+  id-token: write   # OIDC federation to AWS — no long-lived AWS keys stored in GitHub
+  contents: read
+
+env:
+  AWS_REGION: eu-central-1
+  ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}     # e.g. 123456789012.dkr.ecr.eu-central-1.amazonaws.com
+  EKS_CLUSTER_NAME: invoice-platform-prod-eks
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [invoice-service, payment-service, notification-service, api-gateway, frontend]
+        include:
+          - service: invoice-service
+            context: services/invoice-service
+          - service: payment-service
+            context: services/payment-service
+          - service: notification-service
+            context: services/notification-service
+          - service: api-gateway
+            context: services/api-gateway
+          - service: frontend
+            context: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build & push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/invoice-platform/${{ matrix.service }}:${{ inputs.image_tag || github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production   # requires manual approval if configured under repo Settings > Environments
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --region ${{ env.AWS_REGION }} --name ${{ env.EKS_CLUSTER_NAME }}
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.15.4
+
+      - name: Helm upgrade
+        run: |
+          helm upgrade --install invoice-platform infra/k8s/helm/invoice-platform \
+            -f infra/k8s/helm/invoice-platform/values.yaml \
+            -f infra/k8s/helm/invoice-platform/values-prod.yaml \
+            --set image.registry=${{ env.ECR_REGISTRY }} \
+            --set image.tag=${{ inputs.image_tag || github.sha }} \
+            --wait --timeout 5m
